@@ -10,6 +10,22 @@ const LABEL_WIDTH = 61;
 const NAVY: [number, number, number] = [18, 37, 68];
 const BORDER: [number, number, number] = [203, 213, 225];
 
+const voucherMoney = (value: number, currency: string) =>
+  new Intl.NumberFormat('fr-FR', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  }).format(Number(value || 0));
+
+const firstNonZeroAmount = (...values: unknown[]) => {
+  for (const value of values) {
+    const amount = Number(value);
+    if (Number.isFinite(amount) && amount !== 0) return amount;
+  }
+  return 0;
+};
+
 const formattedDate = (value: string | Date) =>
   new Intl.DateTimeFormat('fr-FR', {
     dateStyle: 'long',
@@ -54,7 +70,11 @@ function addDetailsTable(pdf: jsPDF, entries: Array<[string, string]>) {
     const lines = pdf.splitTextToSize(value || '—', TABLE_WIDTH - LABEL_WIDTH - 8);
     const rowHeight = Math.max(10, lines.length * 4 + 4);
 
-    pdf.setFillColor(index % 2 === 0 ? 248 : 255, index % 2 === 0 ? 250 : 255, index % 2 === 0 ? 252 : 255);
+    pdf.setFillColor(
+      index % 2 === 0 ? 248 : 255,
+      index % 2 === 0 ? 250 : 255,
+      index % 2 === 0 ? 252 : 255,
+    );
     pdf.rect(TABLE_X, rowY, TABLE_WIDTH, rowHeight, 'F');
     pdf.setDrawColor(...BORDER);
     pdf.rect(TABLE_X, rowY, TABLE_WIDTH, rowHeight, 'S');
@@ -99,12 +119,20 @@ export async function downloadProvisionVoucher(result: AnyRow) {
     ['Véhicule / plaque', `${driver.marque} · ${driver.plaque}`],
     ['Carburant', fuel.nom],
     ['Quantité approvisionnée', `${nfmt(Number(movement.quantite))} L`],
+    [
+      'Montant',
+      `${voucherMoney(Number(movement.variationUSD), 'USD')} · ${voucherMoney(Number(movement.variationCDF), 'CDF')}`,
+    ],
     ['Solde avant', `${nfmt(Number(result.soldeAvantLitres))} L`],
     ['Nouveau solde', `${nfmt(Number(result.soldeLitres))} L`],
   ]);
   pdf.setTextColor(...NAVY);
   pdf.setFontSize(9);
-  pdf.text('Transfert de litres au compte chauffeur. Aucun montant.', TABLE_X, Math.min(tableBottom + 8, 174));
+  pdf.text(
+    'Versement enregistré et porté au compte carburant du chauffeur.',
+    TABLE_X,
+    Math.min(tableBottom + 8, 174),
+  );
   addSignatureArea(pdf);
   const filename = [
     'bordereau-approvisionnement',
@@ -116,8 +144,30 @@ export async function downloadProvisionVoucher(result: AnyRow) {
 }
 
 export async function downloadExitVoucher(sale: AnyRow) {
-  const driver = sale.chauffeur;
+  const driver =
+    sale.chauffeur ||
+    (sale.clientNom
+      ? {
+          nom: sale.clientNom,
+          telephone: sale.clientTelephone,
+          plaque: sale.clientPlaque,
+          marque: sale.clientMarque,
+          entreprise: { nom: sale.clientEntreprise },
+        }
+      : null);
   if (!driver) return;
+
+  const amountUSD = firstNonZeroAmount(
+    sale.debitUSD,
+    sale.montantUSD,
+    sale.deviseConvertie === 'USD' ? sale.montantConverti : null,
+    sale.devise === 'USD' ? sale.montant : null,
+  );
+  const amountCDF = firstNonZeroAmount(
+    sale.debitCDF,
+    sale.devise === 'CDF' ? sale.montant : null,
+    sale.deviseConvertie === 'CDF' ? sale.montantConverti : null,
+  );
 
   const pdf = await createVoucher('BORDEREAU DE SORTIE CARBURANT', sale.id, sale.date);
   const tableBottom = addDetailsTable(pdf, [
@@ -127,12 +177,21 @@ export async function downloadExitVoucher(sale: AnyRow) {
     ['Véhicule / plaque', `${driver.marque} · ${driver.plaque}`],
     ['Carburant servi', sale.carburant?.nom || '—'],
     ['Quantité sortie', `${nfmt(Number(sale.quantite))} L`],
+    ['Montant', `${voucherMoney(amountUSD, 'USD')} · ${voucherMoney(amountCDF, 'CDF')}`],
     ['Solde après sortie', `${nfmt(Number(sale.soldeChauffeurApres ?? 0))} L`],
   ]);
   pdf.setTextColor(...NAVY);
   pdf.setFontSize(9);
-  pdf.text('Sortie déduite des litres prépayés du compte chauffeur.', TABLE_X, Math.min(tableBottom + 7, 168));
-  pdf.text('Aucun nouveau paiement exigible pour cette sortie.', TABLE_X, Math.min(tableBottom + 14, 175));
+  pdf.text(
+    'Sortie déduite des litres prépayés du compte chauffeur.',
+    TABLE_X,
+    Math.min(tableBottom + 7, 168),
+  );
+  pdf.text(
+    'Aucun nouveau paiement exigible pour cette sortie.',
+    TABLE_X,
+    Math.min(tableBottom + 14, 175),
+  );
   addSignatureArea(pdf);
   const filename = [
     'bordereau-sortie',

@@ -1,0 +1,2 @@
+ALTER TABLE "Entreprise"
+ADD COLUMN "actif" BOOLEAN NOT NULL DEFAULT true;

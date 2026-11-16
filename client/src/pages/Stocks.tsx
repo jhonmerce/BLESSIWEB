@@ -26,7 +26,7 @@ export default function Stocks({
         label: isPurchase
           ? 'Achat'
           : isDriverTopUp
-            ? `Approvisionnement · ${movement.chauffeur?.nom ?? 'Chauffeur'}`
+            ? `Approvisionnement · ${movement.chauffeur?.nom ?? movement.chauffeurNom ?? 'Chauffeur'}`
             : 'Vente comptant',
         montant: movement.montant ?? operation?.montant,
         entrant: isPurchase,

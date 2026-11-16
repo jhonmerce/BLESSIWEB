@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { PrismaClient } from '@prisma/client';
+import type { AuthRequest } from '../middleware.js';
 import { ApiError, asyncRoute, date, optionalText, positive, text } from '../lib/http.js';
 import { nextDriverFuelBalance, total, weightedAveragePrice } from '../domain.js';
 import { amountInUSD, convertedAmount, conversionForDate } from '../lib/currency.js';
@@ -10,20 +11,29 @@ import {
   requestHash as hashRequest,
 } from '../lib/idempotency.js';
 import { dateFromQuery, paginationFromQuery } from '../lib/pagination.js';
+import { requireRole } from '../lib/roles.js';
 
 export function createChauffeursRouter(db: PrismaClient) {
   const router = Router();
 
   router.get(
     '/entreprises',
-    asyncRoute(async (_q, r) =>
+    asyncRoute(async (q, r) => {
+      const includeArchived = q.query.inclureArchivees === 'true';
+      if (includeArchived && (q as AuthRequest).user?.role !== 'ADMIN') {
+        throw new ApiError(
+          'Vous n’avez pas les droits pour consulter les entreprises archivées.',
+          403,
+        );
+      }
       r.json(
         await db.entreprise.findMany({
+          where: includeArchived ? undefined : { actif: true },
           include: { _count: { select: { chauffeurs: true } } },
           orderBy: { nom: 'asc' },
         }),
-      ),
-    ),
+      );
+    }),
   );
   router.post(
     '/entreprises',
@@ -37,21 +47,57 @@ export function createChauffeursRouter(db: PrismaClient) {
       r.status(201).json(await db.entreprise.create({ data: input }));
     }),
   );
+  router.patch(
+    '/entreprises/:id',
+    requireRole('ADMIN'),
+    asyncRoute(async (q, r) => {
+      const input = z.object({ actif: z.boolean() }).parse(q.body);
+      const entreprise = await db.entreprise.update({
+        where: { id: q.params.id },
+        data: { actif: input.actif },
+        include: { _count: { select: { chauffeurs: true } } },
+      });
+      r.json(entreprise);
+    }),
+  );
+  router.delete(
+    '/entreprises/:id',
+    requireRole('ADMIN'),
+    asyncRoute(async (q, r) => {
+      const entreprise = await db.entreprise.findUnique({
+        where: { id: q.params.id },
+        include: { _count: { select: { chauffeurs: true } } },
+      });
+      if (!entreprise) throw new ApiError('Entreprise introuvable.', 404);
+      if (entreprise._count.chauffeurs > 0) {
+        throw new ApiError(
+          'Cette entreprise a des chauffeurs liés. Archivez-la pour conserver leur historique.',
+          409,
+        );
+      }
+      await db.entreprise.delete({ where: { id: entreprise.id } });
+      r.status(204).end();
+    }),
+  );
 
   router.get(
     '/chauffeurs',
-    asyncRoute(async (_q, r) =>
+    asyncRoute(async (q, r) => {
+      const includeInactive = q.query.inclureInactifs === 'true';
+      if (includeInactive && (q as AuthRequest).user?.role !== 'ADMIN') {
+        throw new ApiError('Vous n’avez pas les droits pour consulter les comptes retirés.', 403);
+      }
       r.json(
         await db.chauffeur.findMany({
-          where: { actif: true },
+          where: includeInactive ? undefined : { actif: true, entreprise: { actif: true } },
           include: {
             entreprise: true,
             soldes: { include: { carburant: true }, orderBy: { carburant: { nom: 'asc' } } },
           },
           orderBy: [{ entreprise: { nom: 'asc' } }, { nom: 'asc' }],
         }),
-      ),
-    ),
+      );
+    }),
   );
   router.post(
     '/chauffeurs',
@@ -65,7 +111,72 @@ export function createChauffeursRouter(db: PrismaClient) {
           marque: text(2, 80),
         })
         .parse(q.body);
+      const entreprise = await db.entreprise.findUnique({
+        where: { id: input.entrepriseId },
+        select: { actif: true },
+      });
+      if (!entreprise?.actif)
+        throw new ApiError('Cette entreprise est archivée ou introuvable.', 409);
       r.status(201).json(await db.chauffeur.create({ data: input, include: { entreprise: true } }));
+    }),
+  );
+  router.delete(
+    '/chauffeurs/:id',
+    requireRole('ADMIN'),
+    asyncRoute(async (q, r) => {
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "Chauffeur" WHERE "id" = ${q.params.id} FOR UPDATE`;
+        const chauffeur = await tx.chauffeur.findUniqueOrThrow({
+          where: { id: q.params.id },
+          include: {
+            entreprise: { select: { nom: true } },
+            soldes: { select: { quantite: true } },
+          },
+        });
+        const hasFinancialBalance =
+          Number(chauffeur.soldeUSD) !== 0 || Number(chauffeur.soldeCDF) !== 0;
+        const hasFuelBalance = chauffeur.soldes.some((balance) => Number(balance.quantite) !== 0);
+        if (hasFinancialBalance || hasFuelBalance) {
+          throw new ApiError(
+            'Suppression impossible : le compte doit avoir un solde financier et un solde carburant à zéro.',
+            409,
+          );
+        }
+        await tx.vente.updateMany({
+          where: { chauffeurId: chauffeur.id },
+          data: {
+            clientNom: chauffeur.nom,
+            clientTelephone: chauffeur.telephone,
+            clientPlaque: chauffeur.plaque,
+            clientMarque: chauffeur.marque,
+            clientEntreprise: chauffeur.entreprise.nom,
+            chauffeurId: null,
+          },
+        });
+        await tx.mouvementCompte.updateMany({
+          where: { chauffeurId: chauffeur.id },
+          data: {
+            chauffeurNom: chauffeur.nom,
+            entrepriseNom: chauffeur.entreprise.nom,
+            chauffeurTelephone: chauffeur.telephone,
+            chauffeurPlaque: chauffeur.plaque,
+            chauffeurMarque: chauffeur.marque,
+            chauffeurId: null,
+          },
+        });
+        await tx.mouvementStock.updateMany({
+          where: { chauffeurId: chauffeur.id },
+          data: {
+            chauffeurNom: chauffeur.nom,
+            entrepriseNom: chauffeur.entreprise.nom,
+            chauffeurPlaque: chauffeur.plaque,
+            chauffeurId: null,
+          },
+        });
+        await tx.soldeChauffeurCarburant.deleteMany({ where: { chauffeurId: chauffeur.id } });
+        await tx.chauffeur.delete({ where: { id: chauffeur.id } });
+      });
+      r.status(204).end();
     }),
   );
   router.get(
@@ -149,8 +260,16 @@ export function createChauffeursRouter(db: PrismaClient) {
         const result = await db.$transaction(
           async (tx) => {
             await tx.$queryRaw`SELECT "id" FROM "Chauffeur" WHERE "id" = ${q.params.id} FOR UPDATE`;
-            const chauffeur = await tx.chauffeur.findUniqueOrThrow({ where: { id: q.params.id } });
-            if (!chauffeur.actif) throw new ApiError('Ce compte chauffeur est désactivé.', 409);
+            const chauffeur = await tx.chauffeur.findUniqueOrThrow({
+              where: { id: q.params.id },
+              include: { entreprise: true },
+            });
+            if (!chauffeur.actif || !chauffeur.entreprise.actif) {
+              throw new ApiError(
+                'Ce compte chauffeur est désactivé ou son entreprise est archivée.',
+                409,
+              );
+            }
             await tx.$queryRaw`SELECT "id" FROM "Carburant" WHERE "id" = ${input.carburantId} FOR UPDATE`;
             const carburant = await tx.carburant.findUniqueOrThrow({
               where: { id: input.carburantId },

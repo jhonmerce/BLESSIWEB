@@ -140,7 +140,8 @@ export default function Operations({
           if (page > nextTotalPages) setPage(nextTotalPages);
         })
         .catch((error: unknown) => {
-          if (active) setListError(error instanceof Error ? error.message : 'Chargement impossible.');
+          if (active)
+            setListError(error instanceof Error ? error.message : 'Chargement impossible.');
         })
         .finally(() => {
           if (active) setListLoading(false);
@@ -191,13 +192,13 @@ export default function Operations({
         subtitle={historical ? 'Consultez et filtrez vos opérations passées.' : c.sub}
         action={
           !historical && (
-          <button
-            onClick={open}
-            className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
-          >
-            <Plus size={15} />
-            {c.button}
-          </button>
+            <button
+              onClick={open}
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+            >
+              <Plus size={15} />
+              {c.button}
+            </button>
           )
         }
       />
@@ -304,13 +305,20 @@ export default function Operations({
               aria-busy={exportLoading || undefined}
               className="flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-[11px] font-semibold text-ink hover:bg-canvas disabled:cursor-wait disabled:opacity-60"
             >
-              {exportLoading ? <LoaderCircle className="animate-spin" size={14} /> : <Download size={14} />}
+              {exportLoading ? (
+                <LoaderCircle className="animate-spin" size={14} />
+              ) : (
+                <Download size={14} />
+              )}
               {exportLoading ? 'Préparation…' : 'Exporter'}
             </button>
           </div>
         </div>
         {listError && (
-          <p className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700" role="alert">
+          <p
+            className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700"
+            role="alert"
+          >
             {listError}
           </p>
         )}
@@ -379,9 +387,13 @@ export default function Operations({
                           </div>
                         )}
                         {!x.chauffeur &&
-                          (x.clientNom || x.clientTelephone || x.clientPlaque) && (
+                          (x.clientNom ||
+                            x.clientTelephone ||
+                            x.clientPlaque ||
+                            x.clientEntreprise) && (
                             <div className="mt-1 space-y-0.5 text-[9px] font-normal text-muted">
                               <div>{x.clientNom || 'Client comptoir'}</div>
+                              {x.clientEntreprise && <div>{x.clientEntreprise}</div>}
                               {(x.clientTelephone || x.clientPlaque) && (
                                 <div>
                                   {[x.clientTelephone, x.clientPlaque].filter(Boolean).join(' · ')}
@@ -438,20 +450,23 @@ export default function Operations({
                     >
                       <Pencil size={14} />
                     </button>
-                    {kind === 'ventes' && !x.chauffeur && !x.chauffeurId && (
-                      <button
-                        type="button"
-                        title="Télécharger la facture au format A5"
-                        aria-label={`Télécharger la facture de la vente ${x.id}`}
-                        disabled={invoiceLoading === x.id}
-                        aria-busy={invoiceLoading === x.id || undefined}
-                        onClick={() => void printInvoice(x)}
-                        className="rounded-lg p-2 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
-                      >
-                        <Printer size={14} />
-                      </button>
-                    )}
-                    {kind === 'ventes' && x.chauffeur && (
+                    {kind === 'ventes' &&
+                      !x.chauffeur &&
+                      !x.chauffeurId &&
+                      Number(x.debitLitres || 0) === 0 && (
+                        <button
+                          type="button"
+                          title="Télécharger la facture au format A5"
+                          aria-label={`Télécharger la facture de la vente ${x.id}`}
+                          disabled={invoiceLoading === x.id}
+                          aria-busy={invoiceLoading === x.id || undefined}
+                          onClick={() => void printInvoice(x)}
+                          className="rounded-lg p-2 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                        >
+                          <Printer size={14} />
+                        </button>
+                      )}
+                    {kind === 'ventes' && (x.chauffeur || Number(x.debitLitres || 0) > 0) && (
                       <button
                         type="button"
                         title="Télécharger le bordereau de sortie"
@@ -608,10 +623,11 @@ export function OperationModal({
   const requiresStationStock = isSale && !form.chauffeurId;
   const clientTelephone = String(form.clientTelephone || '').trim();
   const clientTelephoneValid = !clientTelephone || /^[+0-9().\-\s]+$/.test(clientTelephone);
-  const driverBalance = Number(
-    selectedDriver?.soldes?.find((balance: AnyRow) => balance.carburantId === fuel?.id)?.quantite ||
-      0,
-  ) +
+  const driverBalance =
+    Number(
+      selectedDriver?.soldes?.find((balance: AnyRow) => balance.carburantId === fuel?.id)
+        ?.quantite || 0,
+    ) +
     (editing &&
     isSale &&
     form._originalChauffeurId === selectedDriver?.id &&

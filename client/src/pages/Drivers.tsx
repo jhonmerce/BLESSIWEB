@@ -1,5 +1,15 @@
-import { useRef, useState } from 'react';
-import { Fuel, LoaderCircle, Plus, RefreshCw, Truck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Archive,
+  AlertTriangle,
+  Fuel,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Truck,
+} from 'lucide-react';
 import type { AnyRow } from '../types';
 import { Header, Metric, Field } from '../components/common';
 import { money, nfmt } from '../lib/format';
@@ -13,6 +23,43 @@ type LedgerPage = {
   totalPages: number;
 };
 
+type ConfirmationAction =
+  | { type: 'archiveCompany' | 'restoreCompany' | 'deleteCompany'; item: AnyRow }
+  | { type: 'deleteDriver'; item: AnyRow };
+
+function confirmationCopy(action: ConfirmationAction) {
+  switch (action.type) {
+    case 'archiveCompany':
+      return {
+        title: 'Archiver cette entreprise ?',
+        message: `Les comptes chauffeurs de « ${action.item.nom} » seront suspendus. Les ventes et mouvements historiques seront conservés. Tu pourras restaurer l’entreprise plus tard.`,
+        confirmLabel: 'Archiver l’entreprise',
+        destructive: false,
+      };
+    case 'restoreCompany':
+      return {
+        title: 'Restaurer cette entreprise ?',
+        message: `« ${action.item.nom} » et ses comptes chauffeurs redeviendront disponibles.`,
+        confirmLabel: 'Restaurer l’entreprise',
+        destructive: false,
+      };
+    case 'deleteCompany':
+      return {
+        title: 'Supprimer cette entreprise ?',
+        message: `« ${action.item.nom} » n’a aucun compte chauffeur lié. L’entreprise sera supprimée définitivement.`,
+        confirmLabel: 'Supprimer l’entreprise',
+        destructive: true,
+      };
+    case 'deleteDriver':
+      return {
+        title: 'Supprimer ce chauffeur ?',
+        message: `Le compte de ${action.item.nom} sera supprimé si ses soldes USD, CDF et carburant sont tous à zéro. Ses opérations historiques seront conservées.`,
+        confirmLabel: 'Supprimer le chauffeur',
+        destructive: true,
+      };
+  }
+}
+
 type DriversProps = {
   drivers: AnyRow[];
   companies: AnyRow[];
@@ -22,6 +69,7 @@ type DriversProps = {
   req: (path: string, init?: RequestInit) => Promise<any>;
   refresh: () => Promise<void>;
   toast: (message: string) => void;
+  role: 'ADMIN' | 'GERANT';
 };
 
 export default function Drivers({
@@ -33,6 +81,7 @@ export default function Drivers({
   req,
   refresh,
   toast,
+  role,
 }: DriversProps) {
   const [showDriver, setShowDriver] = useState(false);
   const [showFunding, setShowFunding] = useState<AnyRow | null>(null);
@@ -50,12 +99,105 @@ export default function Drivers({
   const [activeLedger, setActiveLedger] = useState<string | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState<Record<string, boolean>>({});
   const [ledgerFilters, setLedgerFilters] = useState({ carburantId: '', debut: '', fin: '' });
+  const [archivedCompanies, setArchivedCompanies] = useState<AnyRow[]>([]);
+  const [retiredDrivers, setRetiredDrivers] = useState<AnyRow[]>([]);
+  const [confirmation, setConfirmation] = useState<ConfirmationAction | null>(null);
   const fundingRateConfigured = rates.some(
     (rate) =>
       rate.date.slice(0, 10) === funding.date &&
       rate.deviseSource === 'USD' &&
       rate.deviseCible === 'CDF',
   );
+  const loadArchivedCompanies = async () => {
+    if (role !== 'ADMIN') return;
+    try {
+      const allCompanies = await req('/entreprises?inclureArchivees=true');
+      setArchivedCompanies(allCompanies.filter((company: AnyRow) => !company.actif));
+    } catch (error) {
+      toast((error as Error).message);
+    }
+  };
+
+  const loadRetiredDrivers = async () => {
+    if (role !== 'ADMIN') return;
+    try {
+      const allDrivers = await req('/chauffeurs?inclureInactifs=true');
+      setRetiredDrivers(allDrivers.filter((item: AnyRow) => !item.actif));
+    } catch (error) {
+      toast((error as Error).message);
+    }
+  };
+
+  useEffect(() => {
+    void loadArchivedCompanies();
+    void loadRetiredDrivers();
+  }, [role]);
+
+  const setCompanyArchived = async (company: AnyRow, archived: boolean) => {
+    setBusy(true);
+    setBusyLabel(archived ? 'Archivage de l’entreprise…' : 'Restauration de l’entreprise…');
+    try {
+      await req(`/entreprises/${company.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ actif: !archived }),
+      });
+      await Promise.all([refresh(), loadArchivedCompanies()]);
+      toast(
+        archived ? 'Entreprise archivée. Son historique est conservé.' : 'Entreprise restaurée.',
+      );
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setBusy(false);
+      setBusyLabel('');
+    }
+  };
+
+  const deleteEmptyCompany = async (company: AnyRow) => {
+    setBusy(true);
+    setBusyLabel('Suppression de l’entreprise…');
+    try {
+      await req(`/entreprises/${company.id}`, { method: 'DELETE' });
+      await refresh();
+      toast('Entreprise supprimée.');
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setBusy(false);
+      setBusyLabel('');
+    }
+  };
+
+  const deleteDriver = async (item: AnyRow) => {
+    setBusy(true);
+    setBusyLabel('Suppression du compte chauffeur…');
+    try {
+      await req(`/chauffeurs/${item.id}`, { method: 'DELETE' });
+      await Promise.all([refresh(), loadRetiredDrivers()]);
+      toast('Compte chauffeur retiré. Son historique est conservé.');
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setBusy(false);
+      setBusyLabel('');
+    }
+  };
+
+  const hasNonZeroDriverBalance = (item: AnyRow) =>
+    Number(item.soldeUSD || 0) !== 0 ||
+    Number(item.soldeCDF || 0) !== 0 ||
+    (item.soldes || []).some((balance: AnyRow) => Number(balance.quantite || 0) !== 0);
+
+  const confirmAction = async () => {
+    if (!confirmation) return;
+    const action = confirmation;
+    setConfirmation(null);
+    if (action.type === 'archiveCompany') await setCompanyArchived(action.item, true);
+    else if (action.type === 'restoreCompany') await setCompanyArchived(action.item, false);
+    else if (action.type === 'deleteCompany') await deleteEmptyCompany(action.item);
+    else await deleteDriver(action.item);
+  };
+  const confirmationDetails = confirmation ? confirmationCopy(confirmation) : null;
   const loadLedger = async (driverId: string, page = 1) => {
     const params = new URLSearchParams({ page: String(page), pageSize: '50' });
     if (ledgerFilters.carburantId) params.set('carburantId', ledgerFilters.carburantId);
@@ -183,6 +325,16 @@ export default function Drivers({
           </div>
         }
       />
+      {busy && !showCompany && !showDriver && !showFunding && (
+        <div
+          className="mb-4 flex items-center gap-2 rounded-xl bg-blue-50 px-4 py-3 text-xs font-medium text-blue-700"
+          role="status"
+          aria-live="polite"
+        >
+          <LoaderCircle className="animate-spin" size={14} aria-hidden="true" />
+          {busyLabel || 'Traitement en cours…'}
+        </div>
+      )}
       <div className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
           label="Chauffeurs actifs"
@@ -219,12 +371,36 @@ export default function Drivers({
             key={company.id}
             className="overflow-hidden rounded-2xl border border-line bg-white"
           >
-            <div className="border-b border-line bg-slate-50 px-5 py-4">
-              <h2 className="font-bold text-ink">{company.nom}</h2>
-              <p className="mt-1 text-xs text-muted">
-                {company.telephone || 'Aucun téléphone'} ·{' '}
-                {drivers.filter((item) => item.entrepriseId === company.id).length} chauffeur(s)
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-slate-50 px-5 py-4">
+              <div>
+                <h2 className="font-bold text-ink">{company.nom}</h2>
+                <p className="mt-1 text-xs text-muted">
+                  {company.telephone || 'Aucun téléphone'} ·{' '}
+                  {drivers.filter((item) => item.entrepriseId === company.id).length} chauffeur(s)
+                  actif(s) · {company._count?.chauffeurs ?? 0} compte(s) lié(s)
+                </p>
+              </div>
+              {role === 'ADMIN' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    setConfirmation({
+                      type: company._count?.chauffeurs ? 'archiveCompany' : 'deleteCompany',
+                      item: company,
+                    })
+                  }
+                  className="flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-xs font-semibold text-ink disabled:opacity-50"
+                  aria-label={
+                    company._count?.chauffeurs
+                      ? `Archiver ${company.nom}`
+                      : `Supprimer ${company.nom}`
+                  }
+                >
+                  {company._count?.chauffeurs ? <Archive size={14} /> : <Trash2 size={14} />}
+                  {company._count?.chauffeurs ? 'Archiver' : 'Supprimer'}
+                </button>
+              )}
             </div>
             <div className="divide-y divide-line">
               {drivers
@@ -447,34 +623,52 @@ export default function Drivers({
                         </div>
                       )}
                     </div>
-                    <button
-                      onClick={() => {
-                        fundingIdempotency.current = null;
-                        setShowFunding(item);
-                        const date = new Date();
-                        date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-                        const operationDate = date.toISOString().slice(0, 10);
-                        const rate = Number(
-                          rates.find(
-                            (row) =>
-                              row.date.slice(0, 10) === operationDate &&
-                              row.deviseSource === 'USD' &&
-                              row.deviseCible === 'CDF',
-                          )?.taux || 0,
-                        );
-                        const fuel = fuels[0];
-                        setFunding({
-                          carburantId: fuel?.id || '',
-                          devise: defaultCurrency,
-                          date: operationDate,
-                          prixUnitaire:
-                            Number(fuel?.prixVente || 0) * (defaultCurrency === 'CDF' ? rate : 1),
-                        });
-                      }}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white"
-                    >
-                      <Plus size={14} /> Approvisionner
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 md:flex-col md:items-stretch">
+                      <button
+                        onClick={() => {
+                          fundingIdempotency.current = null;
+                          setShowFunding(item);
+                          const date = new Date();
+                          date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+                          const operationDate = date.toISOString().slice(0, 10);
+                          const rate = Number(
+                            rates.find(
+                              (row) =>
+                                row.date.slice(0, 10) === operationDate &&
+                                row.deviseSource === 'USD' &&
+                                row.deviseCible === 'CDF',
+                            )?.taux || 0,
+                          );
+                          const fuel = fuels[0];
+                          setFunding({
+                            carburantId: fuel?.id || '',
+                            devise: defaultCurrency,
+                            date: operationDate,
+                            prixUnitaire:
+                              Number(fuel?.prixVente || 0) * (defaultCurrency === 'CDF' ? rate : 1),
+                          });
+                        }}
+                        disabled={busy}
+                        className="flex items-center justify-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        <Plus size={14} /> Approvisionner
+                      </button>
+                      {role === 'ADMIN' && (
+                        <button
+                          type="button"
+                          title={
+                            hasNonZeroDriverBalance(item)
+                              ? 'Le solde USD, CDF et tous les soldes en litres doivent être à zéro.'
+                              : 'Retirer ce compte chauffeur en conservant son historique.'
+                          }
+                          disabled={busy || hasNonZeroDriverBalance(item)}
+                          onClick={() => setConfirmation({ type: 'deleteDriver', item })}
+                          className="flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-4 py-2.5 text-xs font-semibold text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={14} /> Supprimer
+                        </button>
+                      )}
+                    </div>
                   </article>
                 ))}
               {drivers.every((item) => item.entrepriseId !== company.id) && (
@@ -492,6 +686,135 @@ export default function Drivers({
           </div>
         )}
       </div>
+      {role === 'ADMIN' && retiredDrivers.length > 0 && (
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-slate-50 p-5">
+          <h2 className="font-bold text-ink">Comptes déjà retirés</h2>
+          <p className="mt-1 text-xs text-muted">
+            Ces comptes sont inactifs. Supprime-les définitivement quand tous leurs soldes sont à
+            zéro.
+          </p>
+          <div className="mt-4 divide-y divide-slate-200">
+            {retiredDrivers.map((item) => (
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-ink">{item.nom}</p>
+                  <p className="mt-1 text-xs text-muted">
+                    {item.entreprise?.nom || 'Entreprise archivée'} · {item.plaque}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  title={
+                    hasNonZeroDriverBalance(item)
+                      ? 'Tous les soldes USD, CDF et litres doivent être à zéro.'
+                      : 'Supprimer le compte tout en conservant les opérations historiques.'
+                  }
+                  disabled={busy || hasNonZeroDriverBalance(item)}
+                  onClick={() => setConfirmation({ type: 'deleteDriver', item })}
+                  className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Trash2 size={14} /> Supprimer définitivement
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {role === 'ADMIN' && archivedCompanies.length > 0 && (
+        <section className="mt-8 rounded-2xl border border-amber-200 bg-amber-50/60 p-5">
+          <h2 className="font-bold text-ink">Entreprises archivées</h2>
+          <p className="mt-1 text-xs text-muted">
+            Leurs comptes chauffeurs sont suspendus. Les opérations et l’historique restent
+            conservés.
+          </p>
+          <div className="mt-4 divide-y divide-amber-200">
+            {archivedCompanies.map((company) => (
+              <div
+                key={company.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-3"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-ink">{company.nom}</p>
+                  <p className="mt-1 text-xs text-muted">
+                    {company._count?.chauffeurs ?? 0} chauffeur(s) conservé(s)
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  {company._count?.chauffeurs === 0 && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmation({ type: 'deleteCompany', item: company })}
+                      className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50"
+                    >
+                      <Trash2 size={14} /> Supprimer
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmation({ type: 'restoreCompany', item: company })}
+                    className="flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-xs font-semibold text-ink disabled:opacity-50"
+                  >
+                    <RotateCcw size={14} /> Restaurer
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {confirmation && confirmationDetails && (
+        <div
+          className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/50 p-4 backdrop-blur-[2px]"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setConfirmation(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setConfirmation(null);
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="driver-confirmation-title"
+            aria-describedby="driver-confirmation-description"
+            className="w-full max-w-md rounded-2xl border border-line bg-white p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div
+              className={`mb-4 grid h-11 w-11 place-items-center rounded-xl ${confirmationDetails.destructive ? 'bg-red-50 text-red-600' : 'bg-amber-50 text-amber-600'}`}
+            >
+              <AlertTriangle size={20} aria-hidden="true" />
+            </div>
+            <h2 id="driver-confirmation-title" className="text-lg font-bold text-ink">
+              {confirmationDetails.title}
+            </h2>
+            <p id="driver-confirmation-description" className="mt-2 text-sm leading-6 text-muted">
+              {confirmationDetails.message}
+            </p>
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setConfirmation(null)}
+                className="rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void confirmAction()}
+                className={`rounded-xl px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 ${confirmationDetails.destructive ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+              >
+                {confirmationDetails.confirmLabel}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {(showCompany || showDriver || showFunding) && (
         <div

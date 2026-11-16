@@ -197,18 +197,16 @@ export default function App() {
                 depensesCategories: [],
               });
         const [f, cs, db, settings, rates, chauffeurRows, companyRows, movements] =
-          await Promise.all(
-            [
-              req('/carburants'),
-              req('/categories-depenses'),
-              dashboardRequest,
-              req('/parametres'),
-              req('/parametres/taux'),
-              req('/chauffeurs'),
-              req('/entreprises'),
-              req('/mouvements-stock'),
-            ],
-          );
+          await Promise.all([
+            req('/carburants'),
+            req('/categories-depenses'),
+            dashboardRequest,
+            req('/parametres'),
+            req('/parametres/taux'),
+            req('/chauffeurs'),
+            req('/entreprises'),
+            req('/mouvements-stock'),
+          ]);
         setFuels(f);
         setStockMovements(movements);
         setItems(db.operationsRecentes || { achats: [], ventes: [], depenses: [] });
@@ -382,19 +380,19 @@ export default function App() {
                 : sessionUser?.role === 'ADMIN' || to !== '/tableau-de-bord',
             )
             .map(([to, label, Icon]) => (
-            <Link
-              onClick={() => setMobile(false)}
-              key={to}
-              to={to}
-              className={`flex items-center gap-3 rounded-xl px-3 py-[11px] text-[13px] font-medium transition ${loc.pathname === to || (label === 'Historiques' && loc.pathname.startsWith('/historiques')) ? 'bg-blue-500/20 text-blue-300' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}
-            >
-              <Icon size={17} strokeWidth={1.8} />
-              {label}
-              {label === 'Stocks' && (
-                <span className="ml-auto h-2 w-2 rounded-full bg-emerald-400" />
-              )}
-              {label === 'Historiques' && <ChevronDown className="ml-auto" size={15} />}
-            </Link>
+              <Link
+                onClick={() => setMobile(false)}
+                key={to}
+                to={to}
+                className={`flex items-center gap-3 rounded-xl px-3 py-[11px] text-[13px] font-medium transition ${loc.pathname === to || (label === 'Historiques' && loc.pathname.startsWith('/historiques')) ? 'bg-blue-500/20 text-blue-300' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}
+              >
+                <Icon size={17} strokeWidth={1.8} />
+                {label}
+                {label === 'Stocks' && (
+                  <span className="ml-auto h-2 w-2 rounded-full bg-emerald-400" />
+                )}
+                {label === 'Historiques' && <ChevronDown className="ml-auto" size={15} />}
+              </Link>
             ))}
         </nav>
         <div className="mb-3 rounded-2xl border border-white/10 bg-white/[.045] p-3">
@@ -595,6 +593,7 @@ export default function App() {
                       req={req}
                       refresh={refreshDrivers}
                       toast={toastMsg}
+                      role={sessionUser?.role || 'GERANT'}
                     />
                   }
                 />
@@ -624,14 +623,16 @@ export default function App() {
                       page={page}
                       setPage={setPage}
                       open={() => {}}
-                      edit={(row) => editOperation(
-                        loc.pathname.split('/').pop() === 'achats'
-                          ? 'achats'
-                          : loc.pathname.split('/').pop() === 'ventes'
-                            ? 'ventes'
-                            : 'depenses',
-                        row,
-                      )}
+                      edit={(row) =>
+                        editOperation(
+                          loc.pathname.split('/').pop() === 'achats'
+                            ? 'achats'
+                            : loc.pathname.split('/').pop() === 'ventes'
+                              ? 'ventes'
+                              : 'depenses',
+                          row,
+                        )
+                      }
                       remove={deleteRow}
                       exportRows={exportRows}
                       req={req}
@@ -711,11 +712,13 @@ export default function App() {
             setSavingOperation(true);
             const editing = Boolean(form.id);
             setOperationStatus(
-              editing ? 'Application des modifications…' : kind === 'achats'
-                ? 'Enregistrement de l’achat…'
-                : kind === 'ventes'
-                  ? 'Enregistrement de la vente…'
-                  : 'Enregistrement de la dépense…',
+              editing
+                ? 'Application des modifications…'
+                : kind === 'achats'
+                  ? 'Enregistrement de l’achat…'
+                  : kind === 'ventes'
+                    ? 'Enregistrement de la vente…'
+                    : 'Enregistrement de la dépense…',
             );
             try {
               const body = {
@@ -776,7 +779,9 @@ export default function App() {
               await refreshDashboard();
               setModal(false);
               operationIdempotency.current = null;
-              toastMsg(editing ? 'Opération modifiée avec succès.' : 'Enregistrement réalisé avec succès.');
+              toastMsg(
+                editing ? 'Opération modifiée avec succès.' : 'Enregistrement réalisé avec succès.',
+              );
             } catch (e) {
               toastMsg((e as Error).message);
             } finally {

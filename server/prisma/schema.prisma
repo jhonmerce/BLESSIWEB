@@ -101,6 +101,7 @@ model Vente {
   clientTelephone       String?
   clientPlaque          String?
   clientMarque          String?
+  clientEntreprise      String?
   chauffeurId           String?
   chauffeur             Chauffeur? @relation(fields: [chauffeurId], references: [id], onDelete: SetNull)
   debitUSD              Decimal    @default(0) @db.Decimal(16, 2)
@@ -120,6 +121,7 @@ model Entreprise {
   id         String      @id @default(cuid())
   nom        String      @unique
   telephone  String?
+  actif      Boolean     @default(true)
   creeLe     DateTime    @default(now())
   chauffeurs Chauffeur[]
 }
@@ -162,28 +164,33 @@ model SoldeChauffeurCarburant {
 }
 
 model MouvementCompte {
-  id              String              @id @default(cuid())
-  chauffeurId     String
-  chauffeur       Chauffeur           @relation(fields: [chauffeurId], references: [id], onDelete: Restrict)
-  carburantId     String?
-  carburant       Carburant?          @relation(fields: [carburantId], references: [id], onDelete: Restrict)
-  type            MouvementCompteType
-  montant         Decimal             @db.Decimal(16, 2)
-  devise          String
-  variationUSD    Decimal             @db.Decimal(16, 2)
-  variationCDF    Decimal             @db.Decimal(16, 2)
-  soldeUSD        Decimal             @db.Decimal(16, 2)
-  soldeCDF        Decimal             @db.Decimal(16, 2)
-  tauxUtilise     Decimal             @db.Decimal(16, 6)
-  quantite        Decimal?            @db.Decimal(14, 3)
-  variationLitres Decimal?            @db.Decimal(14, 3)
-  soldeLitres     Decimal?            @db.Decimal(14, 3)
-  description     String?
-  referenceVente  String?             @unique
-  idempotencyKey  String?             @unique
-  requestHash     String?
-  date            DateTime            @default(now())
-  creeLe          DateTime            @default(now())
+  id                 String              @id @default(cuid())
+  chauffeurId        String?
+  chauffeur          Chauffeur?          @relation(fields: [chauffeurId], references: [id], onDelete: SetNull)
+  chauffeurNom       String?
+  entrepriseNom      String?
+  chauffeurTelephone String?
+  chauffeurPlaque    String?
+  chauffeurMarque    String?
+  carburantId        String?
+  carburant          Carburant?          @relation(fields: [carburantId], references: [id], onDelete: Restrict)
+  type               MouvementCompteType
+  montant            Decimal             @db.Decimal(16, 2)
+  devise             String
+  variationUSD       Decimal             @db.Decimal(16, 2)
+  variationCDF       Decimal             @db.Decimal(16, 2)
+  soldeUSD           Decimal             @db.Decimal(16, 2)
+  soldeCDF           Decimal             @db.Decimal(16, 2)
+  tauxUtilise        Decimal             @db.Decimal(16, 6)
+  quantite           Decimal?            @db.Decimal(14, 3)
+  variationLitres    Decimal?            @db.Decimal(14, 3)
+  soldeLitres        Decimal?            @db.Decimal(14, 3)
+  description        String?
+  referenceVente     String?             @unique
+  idempotencyKey     String?             @unique
+  requestHash        String?
+  date               DateTime            @default(now())
+  creeLe             DateTime            @default(now())
 
   @@index([chauffeurId, creeLe])
 }
@@ -215,16 +222,19 @@ model Depense {
 }
 
 model MouvementStock {
-  id          String        @id @default(cuid())
-  carburantId String
-  carburant   Carburant     @relation(fields: [carburantId], references: [id])
-  type        MouvementType
-  quantite    Decimal       @db.Decimal(14, 3)
-  referenceId String
-  chauffeurId String?
-  chauffeur   Chauffeur?    @relation(fields: [chauffeurId], references: [id], onDelete: Restrict)
-  date        DateTime
-  creeLe      DateTime      @default(now())
+  id              String        @id @default(cuid())
+  carburantId     String
+  carburant       Carburant     @relation(fields: [carburantId], references: [id])
+  type            MouvementType
+  quantite        Decimal       @db.Decimal(14, 3)
+  referenceId     String
+  chauffeurId     String?
+  chauffeur       Chauffeur?    @relation(fields: [chauffeurId], references: [id], onDelete: SetNull)
+  chauffeurNom    String?
+  entrepriseNom   String?
+  chauffeurPlaque String?
+  date            DateTime
+  creeLe          DateTime      @default(now())
 
   @@index([carburantId, date])
   @@index([chauffeurId])
@@ -249,15 +259,15 @@ model TauxJournalier {
 }
 
 model JournalModification {
-  id         String   @id @default(cuid())
-  entite     String
-  entiteId   String
-  action     String
-  acteurId   String
+  id          String   @id @default(cuid())
+  entite      String
+  entiteId    String
+  action      String
+  acteurId    String
   acteurEmail String
-  avant      Json
-  apres      Json
-  creeLe     DateTime @default(now())
+  avant       Json
+  apres       Json
+  creeLe      DateTime @default(now())
 
   @@index([creeLe])
   @@index([entite, entiteId])

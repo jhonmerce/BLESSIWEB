@@ -47,9 +47,7 @@ export function createOperationsRouter(db: PrismaClient) {
   const optionalCustomerText = (maxLength: number) =>
     z.preprocess(
       (value) =>
-        value === null || (typeof value === 'string' && value.trim() === '')
-          ? undefined
-          : value,
+        value === null || (typeof value === 'string' && value.trim() === '') ? undefined : value,
       z.string().trim().max(maxLength).optional(),
     );
   const optionalId = z.preprocess(
@@ -94,9 +92,7 @@ export function createOperationsRouter(db: PrismaClient) {
         db.achat.count({ where }),
         db.achat.aggregate({ where, _sum: { montantUSD: true } }),
       ]);
-      r.json(
-        paginationResult(rows, total, Number(aggregate._sum.montantUSD || 0), pagination),
-      );
+      r.json(paginationResult(rows, total, Number(aggregate._sum.montantUSD || 0), pagination));
     }),
   );
   router.post(
@@ -410,9 +406,7 @@ export function createOperationsRouter(db: PrismaClient) {
         db.vente.count({ where }),
         db.vente.aggregate({ where, _sum: { montantUSD: true } }),
       ]);
-      r.json(
-        paginationResult(rows, total, Number(aggregate._sum.montantUSD || 0), pagination),
-      );
+      r.json(paginationResult(rows, total, Number(aggregate._sum.montantUSD || 0), pagination));
     }),
   );
   router.post(
@@ -431,7 +425,12 @@ export function createOperationsRouter(db: PrismaClient) {
               value === null || (typeof value === 'string' && value.trim() === '')
                 ? undefined
                 : value,
-            z.string().trim().max(30).regex(/^[+0-9().\-\s]+$/).optional(),
+            z
+              .string()
+              .trim()
+              .max(30)
+              .regex(/^[+0-9().\-\s]+$/)
+              .optional(),
           ),
           clientPlaque: optionalCustomerText(20),
           clientMarque: optionalCustomerText(60),
@@ -477,8 +476,11 @@ export function createOperationsRouter(db: PrismaClient) {
                 where: { id: s.chauffeurId },
                 include: { entreprise: true },
               });
-              if (!chauffeur.actif)
-                throw new ApiError('Le compte de ce chauffeur est désactivé.', 409);
+              if (!chauffeur.actif || !chauffeur.entreprise.actif)
+                throw new ApiError(
+                  'Le compte du chauffeur est désactivé ou son entreprise est archivée.',
+                  409,
+                );
               balance = await tx.soldeChauffeurCarburant.findUnique({
                 where: {
                   chauffeurId_carburantId: {
@@ -532,6 +534,12 @@ export function createOperationsRouter(db: PrismaClient) {
                 prixAchatReferenceUSD,
                 beneficeUSD,
                 chauffeurId: chauffeur?.id,
+                debitUSD: chauffeur ? montantUSD : 0,
+                debitCDF: chauffeur
+                  ? s.devise === 'CDF'
+                    ? montant
+                    : convertedAmount(montant, conversion.rate)
+                  : 0,
                 debitLitres: chauffeur ? s.quantite : 0,
                 soldeChauffeurApres: chauffeur
                   ? nextDriverFuelBalance(Number(balance!.quantite), s.quantite, 'VENTE')
@@ -624,7 +632,12 @@ export function createOperationsRouter(db: PrismaClient) {
               value === null || (typeof value === 'string' && value.trim() === '')
                 ? undefined
                 : value,
-            z.string().trim().max(30).regex(/^[+0-9().\-\s]+$/).optional(),
+            z
+              .string()
+              .trim()
+              .max(30)
+              .regex(/^[+0-9().\-\s]+$/)
+              .optional(),
           ),
           clientPlaque: optionalCustomerText(20),
           clientMarque: optionalCustomerText(60),
@@ -645,7 +658,9 @@ export function createOperationsRouter(db: PrismaClient) {
           for (const fuelId of fuelIds) {
             await tx.$queryRaw`SELECT "id" FROM "Carburant" WHERE "id" = ${fuelId} FOR UPDATE`;
           }
-          const driverIds = [...new Set([before.chauffeurId, s.chauffeurId].filter(Boolean))].sort();
+          const driverIds = [
+            ...new Set([before.chauffeurId, s.chauffeurId].filter(Boolean)),
+          ].sort();
           for (const driverId of driverIds) {
             await tx.$queryRaw`SELECT "id" FROM "Chauffeur" WHERE "id" = ${driverId} FOR UPDATE`;
           }
@@ -704,8 +719,7 @@ export function createOperationsRouter(db: PrismaClient) {
             });
             const restoredStock = Number(oldFuel.stock) + Number(before.quantite);
             const restoredCost =
-              (Number(oldFuel.stock) * Number(oldFuel.coutMoyenUSD) +
-                Number(before.coutTotalUSD)) /
+              (Number(oldFuel.stock) * Number(oldFuel.coutMoyenUSD) + Number(before.coutTotalUSD)) /
               restoredStock;
             await tx.carburant.update({
               where: { id: oldFuel.id },
@@ -717,18 +731,27 @@ export function createOperationsRouter(db: PrismaClient) {
           const conversion = await conversionForDate(tx, s.date, s.devise);
           let prixUnitaire =
             s.prixUnitaire ??
-            (s.devise === 'CDF' ? Number(fuel.prixVente) / conversion.rate : Number(fuel.prixVente));
+            (s.devise === 'CDF'
+              ? Number(fuel.prixVente) / conversion.rate
+              : Number(fuel.prixVente));
           let montant = total(s.quantite, prixUnitaire);
           let montantUSD = amountInUSD(montant, s.devise, conversion.rate);
           let coutUnitaireUSD = Number(fuel.coutMoyenUSD);
           let chauffeur: { id: string } | null = null;
-          let newBalance: { id: string; quantite: unknown; prixMoyenPrepayUSD: unknown } | null = null;
+          let newBalance: { id: string; quantite: unknown; prixMoyenPrepayUSD: unknown } | null =
+            null;
 
           if (s.chauffeurId) {
             const selectedDriver = await tx.chauffeur.findUniqueOrThrow({
               where: { id: s.chauffeurId },
+              include: { entreprise: true },
             });
-            if (!selectedDriver.actif) throw new ApiError('Le compte de ce chauffeur est désactivé.', 409);
+            if (!selectedDriver.actif || !selectedDriver.entreprise.actif) {
+              throw new ApiError(
+                'Le compte du chauffeur est désactivé ou son entreprise est archivée.',
+                409,
+              );
+            }
             chauffeur = selectedDriver;
             newBalance = await tx.soldeChauffeurCarburant.findUnique({
               where: {
@@ -769,7 +792,8 @@ export function createOperationsRouter(db: PrismaClient) {
               where: { id: fuel.id, stock: { gte: s.quantite } },
               data: { stock: { decrement: s.quantite } },
             });
-            if (!changed.count) throw new ApiError('Stock station insuffisant pour cette vente.', 409);
+            if (!changed.count)
+              throw new ApiError('Stock station insuffisant pour cette vente.', 409);
           } else {
             const afterBalance = await tx.soldeChauffeurCarburant.update({
               where: { id: newBalance!.id },
@@ -822,9 +846,7 @@ export function createOperationsRouter(db: PrismaClient) {
               clientPlaque: chauffeur ? null : s.clientPlaque,
               clientMarque: chauffeur ? null : s.clientMarque,
               debitLitres: chauffeur ? s.quantite : 0,
-              soldeChauffeurApres: chauffeur
-                ? Number(newBalance!.quantite) - s.quantite
-                : null,
+              soldeChauffeurApres: chauffeur ? Number(newBalance!.quantite) - s.quantite : null,
               debitUSD: chauffeur ? montantUSD : 0,
               debitCDF: chauffeur
                 ? s.devise === 'CDF'
@@ -1017,9 +1039,7 @@ export function createOperationsRouter(db: PrismaClient) {
         db.depense.count({ where }),
         db.depense.aggregate({ where, _sum: { montantUSD: true } }),
       ]);
-      r.json(
-        paginationResult(rows, total, Number(aggregate._sum.montantUSD || 0), pagination),
-      );
+      r.json(paginationResult(rows, total, Number(aggregate._sum.montantUSD || 0), pagination));
     }),
   );
   router.post(
@@ -1178,9 +1198,7 @@ export function createOperationsRouter(db: PrismaClient) {
           ? {
               creeLe: {
                 ...(dateFromQuery(q.query.de) ? { gte: dateFromQuery(q.query.de) } : {}),
-                ...(dateFromQuery(q.query.a, true)
-                  ? { lte: dateFromQuery(q.query.a, true) }
-                  : {}),
+                ...(dateFromQuery(q.query.a, true) ? { lte: dateFromQuery(q.query.a, true) } : {}),
               },
             }
           : {}),
@@ -1194,7 +1212,13 @@ export function createOperationsRouter(db: PrismaClient) {
         }),
         db.journalModification.count({ where }),
       ]);
-      r.json({ data, total, page: page.page, pageSize: page.pageSize, totalPages: Math.ceil(total / page.pageSize) });
+      r.json({
+        data,
+        total,
+        page: page.page,
+        pageSize: page.pageSize,
+        totalPages: Math.ceil(total / page.pageSize),
+      });
     }),
   );
   return router;
