@@ -70,25 +70,25 @@ export default function Dashboard({
         <Metric
           label="Chiffre d’affaires"
           value={money(Number(dash.revenu ?? 0), dash.devise || 'USD')}
-          change="Aujourd\u2019hui"
+          change="Aujourd’hui"
           icon={TrendingUp}
-          foot="Aujourd\u2019hui"
+          foot="Aujourd’hui"
         />
         <Metric
           label="Dépenses du jour"
           value={money(Number(dash.depenses ?? 0), dash.devise || 'USD')}
-          change="Aujourd\u2019hui"
+          change="Aujourd’hui"
           icon={Wallet}
           tone="orange"
-          foot="Aujourd\u2019hui"
+          foot="Aujourd’hui"
         />
         <Metric
           label="Bénéfice net"
           value={money(Number(dash.benefice ?? 0), dash.devise || 'USD')}
-          change="Aujourd\u2019hui"
+          change="Aujourd’hui"
           icon={BarChart3}
           tone="green"
-          foot="Aujourd\u2019hui"
+          foot="Aujourd’hui"
         />
         <Metric
           label="Stock disponible"

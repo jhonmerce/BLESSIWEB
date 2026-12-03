@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Fuel, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { Field, SavingLabel } from '../components/common';
 
 export default function Login({ onLogin }: { onLogin: (e: string, p: string) => Promise<void> }) {
@@ -11,9 +11,13 @@ export default function Login({ onLogin }: { onLogin: (e: string, p: string) => 
     <div className="flex min-h-screen bg-white">
       <div className="hidden w-1/2 flex-col justify-between bg-ink p-12 text-white lg:flex">
         <div className="flex items-center gap-3">
-          <div className="grid h-11 w-11 place-items-center rounded-xl bg-blue-500">
-            <Fuel />
-          </div>
+          <img
+            src="/icon-192.png"
+            alt=""
+            width={44}
+            height={44}
+            className="h-11 w-11 rounded-xl ring-1 ring-white/10"
+          />
           <div className="title text-xl font-extrabold">BLESSING PETROLEUM</div>
         </div>
         <div>

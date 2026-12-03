@@ -79,8 +79,23 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'Route API introuva
 
 if (process.env.NODE_ENV === 'production') {
   const clientDirectory = path.resolve(process.cwd(), 'client/dist');
-  app.use(express.static(clientDirectory));
+  app.use(
+    express.static(clientDirectory, {
+      setHeaders(res, filePath) {
+        const file = path.basename(filePath);
+        if (file.endsWith('.webmanifest')) res.type('application/manifest+json');
+        // Le service worker et la page d'entrée doivent toujours être revalidés pour
+        // que les nouvelles versions de l'application soient détectées.
+        if (file === 'sw.js' || file === 'index.html' || file.startsWith('workbox-')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }),
+  );
   app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(clientDirectory, 'index.html'));
   });
 }

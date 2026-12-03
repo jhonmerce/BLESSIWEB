@@ -23,6 +23,7 @@ import Operations, { OperationModal } from './pages/Operations';
 import { exportRows } from './lib/export';
 import { downloadExitVoucher } from './lib/driverVouchers';
 import { LoadingState } from './components/common';
+import { InstallAppButton } from './components/Pwa';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Stocks = lazy(() => import('./pages/Stocks'));
@@ -130,6 +131,12 @@ export default function App() {
   }, []);
   const req = useCallback(
     async (path: string, init: RequestInit = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      if (method !== 'GET' && !navigator.onLine) {
+        throw Error(
+          'Hors connexion : l’opération n’a pas été envoyée. Réessayez une fois la connexion rétablie.',
+        );
+      }
       const send = (accessToken: string) =>
         fetch(`/api${path}`, {
           ...init,
@@ -139,6 +146,8 @@ export default function App() {
             ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
             ...init.headers,
           },
+        }).catch(() => {
+          throw Error('Connexion au serveur impossible. Vérifiez la connexion internet.');
         });
       let r = await send(token);
       const authEndpointsWithoutRefresh = ['/auth/login', '/auth/refresh', '/auth/logout'];
@@ -354,9 +363,13 @@ export default function App() {
         className={`fixed inset-y-0 left-0 z-30 flex w-[250px] flex-col bg-ink px-4 pb-4 pt-6 text-white transition-transform lg:translate-x-0 ${mobile ? 'translate-x-0' : '-translate-x-full'}`}
       >
         <div className="flex items-center gap-3 px-3 pb-9">
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-blue-500">
-            <Fuel size={22} />
-          </div>
+          <img
+            src="/icon-192.png"
+            alt=""
+            width={40}
+            height={40}
+            className="h-10 w-10 rounded-xl ring-1 ring-white/10"
+          />
           <div>
             <div className="title text-[17px] font-extrabold tracking-tight">
               BLESSING PETROLEUM
@@ -415,6 +428,7 @@ export default function App() {
             </span>
           </div>
         </div>
+        <InstallAppButton className="mb-1 flex items-center gap-3 rounded-xl px-3 py-3 text-left text-[12px] font-semibold text-blue-300 hover:bg-white/5 hover:text-white" />
         <button
           onClick={logout}
           className="flex items-center gap-3 rounded-xl px-3 py-3 text-left text-[12px] text-slate-400 hover:bg-white/5 hover:text-white"
