@@ -186,6 +186,10 @@ model MouvementCompte {
   variationLitres    Decimal?            @db.Decimal(14, 3)
   soldeLitres        Decimal?            @db.Decimal(14, 3)
   description        String?
+  /// Coût moyen station (USD/L) transféré au compte lors d'un approvisionnement.
+  coutUnitaireUSD    Decimal?            @db.Decimal(16, 6)
+  /// Date d'annulation d'un approvisionnement (annulé ou remplacé par une correction).
+  annuleLe           DateTime?
   referenceVente     String?             @unique
   idempotencyKey     String?             @unique
   requestHash        String?

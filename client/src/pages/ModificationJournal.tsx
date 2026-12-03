@@ -15,9 +15,17 @@ const entityLabels: Record<string, string> = {
   ACHAT: 'Achat',
   VENTE: 'Vente',
   DEPENSE: 'Dépense',
+  APPROVISIONNEMENT: 'Approvisionnement chauffeur',
+  CHAUFFEUR: 'Compte chauffeur',
 };
 
 const fieldLabels: Record<string, string> = {
+  nom: 'Nom',
+  telephone: 'Téléphone',
+  plaque: 'Plaque',
+  marque: 'Marque du véhicule',
+  entreprise: 'Entreprise',
+  actif: 'Compte actif',
   carburant: 'Carburant',
   chauffeur: 'Chauffeur',
   categorie: 'Catégorie',
@@ -56,7 +64,13 @@ function snapshotRecord(value: unknown): Record<string, unknown> {
 
 function displayAuditValue(field: string, value: unknown, snapshot: Record<string, unknown>) {
   if (value === null || value === undefined || value === '') return '—';
-  if (field === 'carburant' || field === 'chauffeur' || field === 'categorie') {
+  if (field === 'actif') return value ? 'Oui' : 'Non';
+  if (
+    field === 'carburant' ||
+    field === 'chauffeur' ||
+    field === 'categorie' ||
+    field === 'entreprise'
+  ) {
     if (typeof value !== 'object') return String(value);
     const related = value as Record<string, unknown>;
     const name = related.nom;
@@ -91,7 +105,13 @@ function displayAuditValue(field: string, value: unknown, snapshot: Record<strin
   return String(value);
 }
 
-function OperationComparison({ beforeValue, afterValue }: { beforeValue: unknown; afterValue: unknown }) {
+function OperationComparison({
+  beforeValue,
+  afterValue,
+}: {
+  beforeValue: unknown;
+  afterValue: unknown;
+}) {
   const before = snapshotRecord(beforeValue);
   const after = snapshotRecord(afterValue);
   const fields = visibleFields.filter(
@@ -103,7 +123,11 @@ function OperationComparison({ beforeValue, afterValue }: { beforeValue: unknown
   );
 
   if (!fields.length) {
-    return <p className="p-4 text-xs text-muted">Aucun détail métier disponible pour cette ancienne entrée.</p>;
+    return (
+      <p className="p-4 text-xs text-muted">
+        Aucun détail métier disponible pour cette ancienne entrée.
+      </p>
+    );
   }
 
   return (
@@ -189,16 +213,32 @@ export default function ModificationJournal({
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
           <label className="grid gap-1 text-[10px] font-semibold text-muted">
             Opération
-            <select className="rounded-lg border border-line px-3 py-2 text-xs text-ink" value={entity} onChange={(event) => { setEntity(event.target.value); setPage(1); }}>
+            <select
+              className="rounded-lg border border-line px-3 py-2 text-xs text-ink"
+              value={entity}
+              onChange={(event) => {
+                setEntity(event.target.value);
+                setPage(1);
+              }}
+            >
               <option value="">Toutes</option>
               <option value="ACHAT">Achats</option>
               <option value="VENTE">Ventes</option>
               <option value="DEPENSE">Dépenses</option>
+              <option value="APPROVISIONNEMENT">Approvisionnements chauffeurs</option>
+              <option value="CHAUFFEUR">Comptes chauffeurs</option>
             </select>
           </label>
           <label className="grid gap-1 text-[10px] font-semibold text-muted">
             Action
-            <select className="rounded-lg border border-line px-3 py-2 text-xs text-ink" value={action} onChange={(event) => { setAction(event.target.value); setPage(1); }}>
+            <select
+              className="rounded-lg border border-line px-3 py-2 text-xs text-ink"
+              value={action}
+              onChange={(event) => {
+                setAction(event.target.value);
+                setPage(1);
+              }}
+            >
               <option value="">Toutes</option>
               <option value="MODIFICATION">Modification</option>
               <option value="SUPPRESSION">Suppression</option>
@@ -206,34 +246,67 @@ export default function ModificationJournal({
           </label>
           <label className="grid gap-1 text-[10px] font-semibold text-muted">
             Du
-            <input type="date" className="rounded-lg border border-line px-3 py-2 text-xs text-ink" value={from} onChange={(event) => { setFrom(event.target.value); setPage(1); }} />
+            <input
+              type="date"
+              className="rounded-lg border border-line px-3 py-2 text-xs text-ink"
+              value={from}
+              onChange={(event) => {
+                setFrom(event.target.value);
+                setPage(1);
+              }}
+            />
           </label>
           <label className="grid gap-1 text-[10px] font-semibold text-muted">
             Au
-            <input type="date" className="rounded-lg border border-line px-3 py-2 text-xs text-ink" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} />
+            <input
+              type="date"
+              className="rounded-lg border border-line px-3 py-2 text-xs text-ink"
+              value={to}
+              onChange={(event) => {
+                setTo(event.target.value);
+                setPage(1);
+              }}
+            />
           </label>
         </div>
-        {error && <p className="border-b border-rose-100 bg-rose-50 px-4 py-3 text-xs text-rose-700" role="alert">{error}</p>}
+        {error && (
+          <p
+            className="border-b border-rose-100 bg-rose-50 px-4 py-3 text-xs text-rose-700"
+            role="alert"
+          >
+            {error}
+          </p>
+        )}
         {loading ? (
-          <p className="p-10 text-center text-xs text-muted" role="status">Chargement du journal…</p>
+          <p className="p-10 text-center text-xs text-muted" role="status">
+            Chargement du journal…
+          </p>
         ) : data.data.length === 0 ? (
           <div className="p-12 text-center">
             <ClipboardList className="mx-auto mb-3 text-slate-300" size={26} />
             <p className="text-sm font-semibold text-ink">Aucune modification pour ces filtres.</p>
-            <p className="mt-1 text-xs text-muted">Les modifications et suppressions futures seront enregistrées ici.</p>
+            <p className="mt-1 text-xs text-muted">
+              Les modifications et suppressions futures seront enregistrées ici.
+            </p>
           </div>
         ) : (
           <div className="divide-y divide-line">
             {data.data.map((entry) => (
               <details key={entry.id} className="group p-4">
                 <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3">
-                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${entry.action === 'SUPPRESSION' ? 'bg-rose-50 text-rose-700' : 'bg-blue-50 text-blue-700'}`}>
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${entry.action === 'SUPPRESSION' ? 'bg-rose-50 text-rose-700' : 'bg-blue-50 text-blue-700'}`}
+                  >
                     {entry.action === 'SUPPRESSION' ? 'Suppression' : 'Modification'}
                   </span>
-                  <span className="text-xs font-semibold text-ink">{entityLabels[entry.entite] || entry.entite}</span>
+                  <span className="text-xs font-semibold text-ink">
+                    {entityLabels[entry.entite] || entry.entite}
+                  </span>
                   <span className="text-[11px] text-muted">Réf. {entry.entiteId}</span>
                   <span className="ml-auto text-[10px] text-muted">{dt(entry.creeLe)}</span>
-                  <span className="w-full text-[10px] text-muted sm:w-auto">Par {entry.acteurEmail}</span>
+                  <span className="w-full text-[10px] text-muted sm:w-auto">
+                    Par {entry.acteurEmail}
+                  </span>
                 </summary>
                 <div className="mt-4 overflow-hidden rounded-xl border border-line">
                   <OperationComparison beforeValue={entry.avant} afterValue={entry.apres} />
@@ -243,11 +316,32 @@ export default function ModificationJournal({
           </div>
         )}
         <div className="flex items-center justify-between border-t border-line px-4 py-3">
-          <span className="text-[10px] text-muted">{data.total} événements · période {from ? day(from) : 'complète'}{to ? ` au ${day(to)}` : ''}</span>
+          <span className="text-[10px] text-muted">
+            {data.total} événements · période {from ? day(from) : 'complète'}
+            {to ? ` au ${day(to)}` : ''}
+          </span>
           <div className="flex items-center gap-2">
-            <button type="button" aria-label="Page précédente" disabled={page <= 1 || loading} onClick={() => setPage((current) => current - 1)} className="rounded-lg border border-line p-1.5 text-muted disabled:opacity-40"><ChevronLeft size={14} /></button>
-            <span className="text-[11px]">{page} / {Math.max(1, data.totalPages)}</span>
-            <button type="button" aria-label="Page suivante" disabled={page >= data.totalPages || loading} onClick={() => setPage((current) => current + 1)} className="rounded-lg border border-line p-1.5 text-muted disabled:opacity-40"><ChevronRight size={14} /></button>
+            <button
+              type="button"
+              aria-label="Page précédente"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((current) => current - 1)}
+              className="rounded-lg border border-line p-1.5 text-muted disabled:opacity-40"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <span className="text-[11px]">
+              {page} / {Math.max(1, data.totalPages)}
+            </span>
+            <button
+              type="button"
+              aria-label="Page suivante"
+              disabled={page >= data.totalPages || loading}
+              onClick={() => setPage((current) => current + 1)}
+              className="rounded-lg border border-line p-1.5 text-muted disabled:opacity-40"
+            >
+              <ChevronRight size={14} />
+            </button>
           </div>
         </div>
       </section>

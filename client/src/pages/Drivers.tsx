@@ -2,17 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   AlertTriangle,
+  Ban,
   Fuel,
   LoaderCircle,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Trash2,
   Truck,
+  UserCheck,
 } from 'lucide-react';
 import type { AnyRow } from '../types';
 import { Header, Metric, Field } from '../components/common';
-import { money, nfmt } from '../lib/format';
+import { day, money, nfmt } from '../lib/format';
 import { downloadProvisionVoucher } from '../lib/driverVouchers';
 
 type LedgerPage = {
@@ -25,10 +28,32 @@ type LedgerPage = {
 
 type ConfirmationAction =
   | { type: 'archiveCompany' | 'restoreCompany' | 'deleteCompany'; item: AnyRow }
-  | { type: 'deleteDriver'; item: AnyRow };
+  | { type: 'deleteDriver' | 'deactivateDriver' | 'reactivateDriver'; item: AnyRow }
+  | { type: 'cancelFunding'; item: AnyRow; move: AnyRow };
 
 function confirmationCopy(action: ConfirmationAction) {
   switch (action.type) {
+    case 'deactivateDriver':
+      return {
+        title: 'Désactiver ce chauffeur ?',
+        message: `Le compte de ${action.item.nom} ne pourra plus être approvisionné ni utilisé pour des ventes. Ses soldes et son historique sont conservés. Tu pourras le réactiver plus tard.`,
+        confirmLabel: 'Désactiver le compte',
+        destructive: false,
+      };
+    case 'reactivateDriver':
+      return {
+        title: 'Réactiver ce chauffeur ?',
+        message: `Le compte de ${action.item.nom} redeviendra disponible pour les approvisionnements et les ventes.`,
+        confirmLabel: 'Réactiver le compte',
+        destructive: false,
+      };
+    case 'cancelFunding':
+      return {
+        title: 'Annuler cet approvisionnement ?',
+        message: `${nfmt(Number(action.move.quantite || 0))} L de ${action.move.carburant?.nom || 'carburant'} du ${day(action.move.date)} seront retirés du compte de ${action.item.nom} et remis en stock. Une ligne d’annulation restera dans l’historique du compte.`,
+        confirmLabel: 'Annuler l’approvisionnement',
+        destructive: true,
+      };
     case 'archiveCompany':
       return {
         title: 'Archiver cette entreprise ?',
@@ -87,6 +112,8 @@ export default function Drivers({
   const [showFunding, setShowFunding] = useState<AnyRow | null>(null);
   const [showCompany, setShowCompany] = useState(companies.length === 0);
   const [driver, setDriver] = useState<AnyRow>({});
+  const [editingDriverId, setEditingDriverId] = useState<string | null>(null);
+  const [editingFunding, setEditingFunding] = useState<AnyRow | null>(null);
   const [funding, setFunding] = useState<AnyRow>({
     carburantId: fuels[0]?.id || '',
     devise: defaultCurrency,
@@ -183,6 +210,78 @@ export default function Drivers({
     }
   };
 
+  const setDriverActive = async (item: AnyRow, actif: boolean) => {
+    setBusy(true);
+    setBusyLabel(
+      actif ? 'Réactivation du compte chauffeur…' : 'Désactivation du compte chauffeur…',
+    );
+    try {
+      await req(`/chauffeurs/${item.id}`, { method: 'PATCH', body: JSON.stringify({ actif }) });
+      if (!actif && activeLedger === item.id) setActiveLedger(null);
+      await Promise.all([refresh(), loadRetiredDrivers()]);
+      toast(actif ? 'Compte chauffeur réactivé.' : 'Compte chauffeur désactivé.');
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setBusy(false);
+      setBusyLabel('');
+    }
+  };
+
+  const cancelFunding = async (item: AnyRow, move: AnyRow) => {
+    setBusy(true);
+    setBusyLabel('Annulation de l’approvisionnement…');
+    try {
+      await req(`/chauffeurs/${item.id}/approvisionnements/${move.id}`, { method: 'DELETE' });
+      await Promise.all([loadLedger(item.id, ledger[item.id]?.page || 1), refresh()]);
+      toast('Approvisionnement annulé. Les litres sont revenus en stock.');
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setBusy(false);
+      setBusyLabel('');
+    }
+  };
+
+  const openFundingEdit = (item: AnyRow, move: AnyRow) => {
+    const quantity = Number(move.quantite || 0);
+    fundingIdempotency.current = null;
+    setEditingFunding(move);
+    setShowFunding(item);
+    setFunding({
+      carburantId: move.carburantId,
+      devise: move.devise,
+      date: String(move.date).slice(0, 10),
+      quantite: String(quantity),
+      prixUnitaire: quantity > 0 ? Number((Number(move.montant) / quantity).toFixed(2)) : '',
+      description:
+        move.description && move.description !== 'Avance payée par l’entreprise'
+          ? move.description
+          : '',
+    });
+  };
+
+  const openDriverEdit = (item: AnyRow) => {
+    setEditingDriverId(item.id);
+    setDriver({
+      entrepriseId: item.entrepriseId,
+      nom: item.nom,
+      telephone: item.telephone,
+      plaque: item.plaque,
+      marque: item.marque,
+    });
+    setShowDriver(true);
+  };
+
+  const closeModal = () => {
+    setShowCompany(false);
+    setShowDriver(false);
+    setShowFunding(null);
+    setEditingDriverId(null);
+    setEditingFunding(null);
+    fundingIdempotency.current = null;
+  };
+
   const hasNonZeroDriverBalance = (item: AnyRow) =>
     Number(item.soldeUSD || 0) !== 0 ||
     Number(item.soldeCDF || 0) !== 0 ||
@@ -195,6 +294,9 @@ export default function Drivers({
     if (action.type === 'archiveCompany') await setCompanyArchived(action.item, true);
     else if (action.type === 'restoreCompany') await setCompanyArchived(action.item, false);
     else if (action.type === 'deleteCompany') await deleteEmptyCompany(action.item);
+    else if (action.type === 'deactivateDriver') await setDriverActive(action.item, false);
+    else if (action.type === 'reactivateDriver') await setDriverActive(action.item, true);
+    else if (action.type === 'cancelFunding') await cancelFunding(action.item, action.move);
     else await deleteDriver(action.item);
   };
   const confirmationDetails = confirmation ? confirmationCopy(confirmation) : null;
@@ -244,15 +346,27 @@ export default function Drivers({
     }
   };
 
-  const createDriver = async () => {
-    setBusyLabel('Création du compte chauffeur…');
+  const saveDriver = async () => {
+    const editing = editingDriverId;
+    setBusyLabel(editing ? 'Enregistrement des modifications…' : 'Création du compte chauffeur…');
     setBusy(true);
     try {
-      await req('/chauffeurs', { method: 'POST', body: JSON.stringify(driver) });
+      const payload = {
+        entrepriseId: driver.entrepriseId,
+        nom: driver.nom,
+        telephone: driver.telephone,
+        plaque: driver.plaque,
+        marque: driver.marque,
+      };
+      await req(editing ? `/chauffeurs/${editing}` : '/chauffeurs', {
+        method: editing ? 'PATCH' : 'POST',
+        body: JSON.stringify(payload),
+      });
       setShowDriver(false);
+      setEditingDriverId(null);
       setDriver({});
       await refresh();
-      toast('Compte chauffeur créé.');
+      toast(editing ? 'Compte chauffeur modifié.' : 'Compte chauffeur créé.');
     } catch (error) {
       toast((error as Error).message);
     } finally {
@@ -263,7 +377,10 @@ export default function Drivers({
 
   const deposit = async () => {
     if (!showFunding) return;
-    setBusyLabel('Approvisionnement du compte chauffeur…');
+    const correction = editingFunding;
+    setBusyLabel(
+      correction ? 'Correction de l’approvisionnement…' : 'Approvisionnement du compte chauffeur…',
+    );
     setBusy(true);
     try {
       const payload = {
@@ -274,22 +391,35 @@ export default function Drivers({
         date: new Date(`${funding.date}T12:00:00`).toISOString(),
         description: funding.description,
       };
-      const fingerprint = JSON.stringify(payload);
-      if (fundingIdempotency.current?.payload !== fingerprint) {
-        fundingIdempotency.current = { payload: fingerprint, key: crypto.randomUUID() };
+      let result;
+      if (correction) {
+        result = await req(`/chauffeurs/${showFunding.id}/approvisionnements/${correction.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        const fingerprint = JSON.stringify(payload);
+        if (fundingIdempotency.current?.payload !== fingerprint) {
+          fundingIdempotency.current = { payload: fingerprint, key: crypto.randomUUID() };
+        }
+        result = await req(`/chauffeurs/${showFunding.id}/approvisionnements`, {
+          method: 'POST',
+          headers: { 'Idempotency-Key': fundingIdempotency.current.key },
+          body: JSON.stringify(payload),
+        });
       }
-      const result = await req(`/chauffeurs/${showFunding.id}/approvisionnements`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': fundingIdempotency.current.key },
-        body: JSON.stringify(payload),
-      });
       await downloadProvisionVoucher(result);
-      await loadLedger(showFunding.id);
+      await loadLedger(showFunding.id, correction ? ledger[showFunding.id]?.page || 1 : 1);
       setShowFunding(null);
+      setEditingFunding(null);
       fundingIdempotency.current = null;
       setFunding({ carburantId: fuels[0]?.id || '', devise: defaultCurrency });
       await refresh();
-      toast('Compte approvisionné.');
+      toast(
+        correction
+          ? 'Approvisionnement corrigé. Le bordereau corrigé a été généré.'
+          : 'Compte approvisionné.',
+      );
     } catch (error) {
       toast((error as Error).message);
     } finally {
@@ -314,6 +444,7 @@ export default function Drivers({
             </button>
             <button
               onClick={() => {
+                setEditingDriverId(null);
                 setDriver({ entrepriseId: companies[0]?.id || '' });
                 setShowDriver(true);
               }}
@@ -557,22 +688,54 @@ export default function Drivers({
                                       </td>
                                       <td className="px-3 py-2 text-muted">
                                         {move.type === 'APPROVISIONNEMENT' ? (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void downloadProvisionVoucher({
-                                                mouvement: move,
-                                                chauffeur: item,
-                                                carburant: move.carburant,
-                                                soldeAvantLitres:
-                                                  Number(move.soldeLitres || 0) - variation,
-                                                soldeLitres: move.soldeLitres,
-                                              }).catch((error) => toast((error as Error).message))
-                                            }
-                                            className="font-semibold text-blue-600 hover:text-blue-800"
-                                          >
-                                            Bordereau PDF
-                                          </button>
+                                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void downloadProvisionVoucher({
+                                                  mouvement: move,
+                                                  chauffeur: item,
+                                                  carburant: move.carburant,
+                                                  soldeAvantLitres:
+                                                    Number(move.soldeLitres || 0) - variation,
+                                                  soldeLitres: move.soldeLitres,
+                                                }).catch((error) => toast((error as Error).message))
+                                              }
+                                              className="font-semibold text-blue-600 hover:text-blue-800"
+                                            >
+                                              Bordereau PDF
+                                            </button>
+                                            {move.annuleLe ? (
+                                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                                Annulé / corrigé
+                                              </span>
+                                            ) : (
+                                              <>
+                                                <button
+                                                  type="button"
+                                                  disabled={busy}
+                                                  onClick={() => openFundingEdit(item, move)}
+                                                  className="font-semibold text-ink hover:text-blue-700 disabled:opacity-40"
+                                                >
+                                                  Modifier
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={busy}
+                                                  onClick={() =>
+                                                    setConfirmation({
+                                                      type: 'cancelFunding',
+                                                      item,
+                                                      move,
+                                                    })
+                                                  }
+                                                  className="font-semibold text-red-600 hover:text-red-800 disabled:opacity-40"
+                                                >
+                                                  Annuler
+                                                </button>
+                                              </>
+                                            )}
+                                          </div>
                                         ) : (
                                           move.description || '—'
                                         )}
@@ -653,6 +816,24 @@ export default function Drivers({
                       >
                         <Plus size={14} /> Approvisionner
                       </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openDriverEdit(item)}
+                        className="flex items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-xs font-semibold text-ink disabled:opacity-50"
+                      >
+                        <Pencil size={14} /> Modifier
+                      </button>
+                      {role === 'ADMIN' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmation({ type: 'deactivateDriver', item })}
+                          className="flex items-center justify-center gap-2 rounded-xl border border-amber-200 bg-white px-4 py-2.5 text-xs font-semibold text-amber-700 disabled:opacity-50"
+                        >
+                          <Ban size={14} /> Désactiver
+                        </button>
+                      )}
                       {role === 'ADMIN' && (
                         <button
                           type="button"
@@ -688,10 +869,10 @@ export default function Drivers({
       </div>
       {role === 'ADMIN' && retiredDrivers.length > 0 && (
         <section className="mt-8 rounded-2xl border border-slate-200 bg-slate-50 p-5">
-          <h2 className="font-bold text-ink">Comptes déjà retirés</h2>
+          <h2 className="font-bold text-ink">Comptes désactivés</h2>
           <p className="mt-1 text-xs text-muted">
-            Ces comptes sont inactifs. Supprime-les définitivement quand tous leurs soldes sont à
-            zéro.
+            Ces comptes sont inactifs. Réactive-les, ou supprime-les définitivement quand tous leurs
+            soldes sont à zéro.
           </p>
           <div className="mt-4 divide-y divide-slate-200">
             {retiredDrivers.map((item) => (
@@ -702,19 +883,29 @@ export default function Drivers({
                     {item.entreprise?.nom || 'Entreprise archivée'} · {item.plaque}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  title={
-                    hasNonZeroDriverBalance(item)
-                      ? 'Tous les soldes USD, CDF et litres doivent être à zéro.'
-                      : 'Supprimer le compte tout en conservant les opérations historiques.'
-                  }
-                  disabled={busy || hasNonZeroDriverBalance(item)}
-                  onClick={() => setConfirmation({ type: 'deleteDriver', item })}
-                  className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Trash2 size={14} /> Supprimer définitivement
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmation({ type: 'reactivateDriver', item })}
+                    className="flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-xs font-semibold text-ink disabled:opacity-50"
+                  >
+                    <UserCheck size={14} /> Réactiver
+                  </button>
+                  <button
+                    type="button"
+                    title={
+                      hasNonZeroDriverBalance(item)
+                        ? 'Tous les soldes USD, CDF et litres doivent être à zéro.'
+                        : 'Supprimer le compte tout en conservant les opérations historiques.'
+                    }
+                    disabled={busy || hasNonZeroDriverBalance(item)}
+                    onClick={() => setConfirmation({ type: 'deleteDriver', item })}
+                    className="flex items-center gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Trash2 size={14} /> Supprimer définitivement
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -821,10 +1012,7 @@ export default function Drivers({
           className="fixed inset-0 z-40 grid place-items-center bg-ink/40 p-4"
           onClick={() => {
             if (busy) return;
-            setShowCompany(false);
-            setShowDriver(false);
-            setShowFunding(null);
-            fundingIdempotency.current = null;
+            closeModal();
           }}
         >
           <div
@@ -833,9 +1021,13 @@ export default function Drivers({
           >
             <h2 className="title mb-5 text-lg font-bold text-ink">
               {showFunding
-                ? `Approvisionner ${showFunding.nom}`
+                ? editingFunding
+                  ? `Corriger l’approvisionnement de ${showFunding.nom}`
+                  : `Approvisionner ${showFunding.nom}`
                 : showDriver
-                  ? 'Nouveau compte chauffeur'
+                  ? editingDriverId
+                    ? 'Modifier le compte chauffeur'
+                    : 'Nouveau compte chauffeur'
                   : 'Nouvelle entreprise'}
             </h2>
             {busy && (
@@ -909,15 +1101,30 @@ export default function Drivers({
                     !driver.plaque ||
                     !driver.marque
                   }
-                  onClick={createDriver}
+                  onClick={saveDriver}
                   className="self-end rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
                 >
-                  Créer le compte
+                  {editingDriverId ? 'Enregistrer' : 'Créer le compte'}
                 </button>
               </div>
             )}
             {showFunding && (
               <div className="grid gap-4">
+                {editingFunding && (
+                  <>
+                    <p className="rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
+                      L’ancien approvisionnement sera annulé (ligne d’annulation dans l’historique)
+                      et remplacé par ces nouvelles valeurs. Un bordereau corrigé sera généré.
+                    </p>
+                    <Field label="Date de l’approvisionnement">
+                      <input
+                        type="date"
+                        value={funding.date || ''}
+                        onChange={(event) => setFunding({ ...funding, date: event.target.value })}
+                      />
+                    </Field>
+                  </>
+                )}
                 <Field label="Devise du paiement">
                   <select
                     value={funding.devise || defaultCurrency}
@@ -1017,6 +1224,7 @@ export default function Drivers({
                   disabled={
                     busy ||
                     !funding.carburantId ||
+                    !funding.date ||
                     Number(funding.quantite) <= 0 ||
                     Number(funding.prixUnitaire) <= 0 ||
                     !fundingRateConfigured
@@ -1024,17 +1232,12 @@ export default function Drivers({
                   onClick={deposit}
                   className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
                 >
-                  Confirmer l’approvisionnement
+                  {editingFunding ? 'Enregistrer la correction' : 'Confirmer l’approvisionnement'}
                 </button>
               </div>
             )}
             <button
-              onClick={() => {
-                setShowCompany(false);
-                setShowDriver(false);
-                setShowFunding(null);
-                fundingIdempotency.current = null;
-              }}
+              onClick={closeModal}
               disabled={busy}
               className="mt-4 w-full rounded-xl border border-line px-4 py-2.5 text-xs font-semibold text-muted disabled:cursor-wait disabled:opacity-40"
             >

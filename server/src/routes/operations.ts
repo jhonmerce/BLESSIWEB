@@ -9,7 +9,7 @@ import {
   total,
   weightedAveragePrice,
 } from '../domain.js';
-import { conversionForDate, convertedAmount, amountInUSD } from '../lib/currency.js';
+import { amountInUSD, cdfPerUsd, conversionForDate, convertedAmount } from '../lib/currency.js';
 import {
   idempotencyKey as parseIdempotencyKey,
   isUniqueConstraintError,
@@ -22,25 +22,7 @@ import {
   searchFromQuery,
 } from '../lib/pagination.js';
 import { requireRole } from '../lib/roles.js';
-
-function auditSnapshot(value: unknown): Prisma.InputJsonValue {
-  const snapshot = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
-  delete snapshot.idempotencyKey;
-  delete snapshot.requestHash;
-  return snapshot as Prisma.InputJsonValue;
-}
-
-function auditActor(req: {
-  user?: { id: string; email: string; impersonatedBy?: { id: string; email: string } };
-}) {
-  if (!req.user) throw new ApiError('Authentification requise.', 401);
-  return {
-    acteurId: req.user.impersonatedBy?.id ?? req.user.id,
-    acteurEmail: req.user.impersonatedBy
-      ? `${req.user.impersonatedBy.email} (mode gérant : ${req.user.email})`
-      : req.user.email,
-  };
-}
+import { auditActor, auditSnapshot } from '../lib/audit.js';
 
 export function createOperationsRouter(db: PrismaClient) {
   const router = Router();
@@ -575,8 +557,9 @@ export function createOperationsRouter(db: PrismaClient) {
                     s.devise === 'CDF' ? -montant : -convertedAmount(montant, conversion.rate),
                   soldeUSD: Number(currentBalance.quantite) * Number(balance!.prixMoyenPrepayUSD),
                   soldeCDF:
-                    (Number(currentBalance.quantite) * Number(balance!.prixMoyenPrepayUSD)) /
-                    (s.devise === 'USD' ? conversion.rate : 1 / conversion.rate),
+                    Number(currentBalance.quantite) *
+                    Number(balance!.prixMoyenPrepayUSD) *
+                    cdfPerUsd(s.devise, conversion.rate),
                   tauxUtilise: conversion.rate,
                   quantite: s.quantite,
                   variationLitres: -s.quantite,
@@ -700,10 +683,9 @@ export function createOperationsRouter(db: PrismaClient) {
                     : Number(before.montant) * Number(before.tauxUtilise),
                 soldeUSD: Number(restored.quantite) * Number(restored.prixMoyenPrepayUSD),
                 soldeCDF:
-                  (Number(restored.quantite) * Number(restored.prixMoyenPrepayUSD)) /
-                  (before.devise === 'CDF'
-                    ? 1 / Number(before.tauxUtilise)
-                    : Number(before.tauxUtilise)),
+                  Number(restored.quantite) *
+                  Number(restored.prixMoyenPrepayUSD) *
+                  cdfPerUsd(before.devise, Number(before.tauxUtilise)),
                 tauxUtilise: before.tauxUtilise,
                 quantite: before.debitLitres,
                 variationLitres: before.debitLitres,
@@ -811,8 +793,9 @@ export function createOperationsRouter(db: PrismaClient) {
                   s.devise === 'CDF' ? -montant : -convertedAmount(montant, conversion.rate),
                 soldeUSD: Number(afterBalance.quantite) * Number(newBalance!.prixMoyenPrepayUSD),
                 soldeCDF:
-                  (Number(afterBalance.quantite) * Number(newBalance!.prixMoyenPrepayUSD)) /
-                  (s.devise === 'USD' ? conversion.rate : 1 / conversion.rate),
+                  Number(afterBalance.quantite) *
+                  Number(newBalance!.prixMoyenPrepayUSD) *
+                  cdfPerUsd(s.devise, conversion.rate),
                 tauxUtilise: conversion.rate,
                 quantite: s.quantite,
                 variationLitres: -s.quantite,
@@ -937,7 +920,7 @@ export function createOperationsRouter(db: PrismaClient) {
                 soldeCDF:
                   Number(account.quantite) *
                   Number(existingBalance.prixMoyenPrepayUSD) *
-                  (v.devise === 'CDF' ? 1 / Number(v.tauxUtilise) : Number(v.tauxUtilise)),
+                  cdfPerUsd(v.devise, Number(v.tauxUtilise)),
                 tauxUtilise: v.tauxUtilise,
                 quantite: v.debitLitres,
                 variationLitres: v.debitLitres,

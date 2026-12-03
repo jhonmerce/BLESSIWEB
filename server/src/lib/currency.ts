@@ -40,6 +40,14 @@ export async function conversionForDate(
     : { rate: 1 / dailyRate, targetCurrency: 'USD' };
 }
 
+/**
+ * Nombre de CDF pour 1 USD à partir du taux enregistré sur une opération :
+ * `tauxUtilise` vaut USD→CDF (ex. 2800) pour une opération en USD, et CDF→USD (1/2800) en CDF.
+ */
+export function cdfPerUsd(devise: string, tauxUtilise: number): number {
+  return devise === 'USD' ? tauxUtilise : 1 / tauxUtilise;
+}
+
 export function convertedAmount(amount: number, rate: number): number {
   return Math.round((amount * rate + Number.EPSILON) * 100) / 100;
 }
