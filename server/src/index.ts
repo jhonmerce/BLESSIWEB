@@ -14,6 +14,11 @@ import { createStocksRouter } from './routes/stocks.js';
 import { createChauffeursRouter } from './routes/chauffeurs.js';
 
 const app = express();
+// Railway (et la plupart des hébergeurs) placent un proxy inverse devant l'API :
+// on fait confiance à ce seul saut pour que req.ip et express-rate-limit
+// utilisent la vraie IP du client fournie dans X-Forwarded-For.
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
+app.set('trust proxy', Number.isInteger(trustProxyHops) && trustProxyHops >= 0 ? trustProxyHops : 1);
 const jwtSecret = process.env.JWT_SECRET;
 const refreshTokenLifetime = Number(process.env.REFRESH_TOKEN_TTL_DAYS || 30);
 const clientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
